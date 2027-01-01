@@ -15,7 +15,7 @@ class XlsxTest {
         val registros = Nota.entries.mapIndexed { i, n ->
             Registro(i + 1L, LocalDateTime.of(2027, 1, 1, 8 + i, 44), n)
         }
-        Xlsx.escrever(registros, arquivo.outputStream())
+        Xlsx.escrever(registros, emptyList(), arquivo.outputStream())
         ZipFile(arquivo).use { zip ->
             val xml = DocumentBuilderFactory.newInstance().newDocumentBuilder()
             zip.entries().asSequence().forEach { xml.parse(zip.getInputStream(it)) }

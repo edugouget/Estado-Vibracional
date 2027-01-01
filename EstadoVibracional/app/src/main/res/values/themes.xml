@@ -3,5 +3,5 @@
         <item name="android:windowActionBar">false</item>
         <item name="android:windowNoTitle">true</item>
     </style>
-    <color name="icone_fundo">#3F2B96</color>
+    <color name="icone_fundo">#1565C0</color>
 </resources>

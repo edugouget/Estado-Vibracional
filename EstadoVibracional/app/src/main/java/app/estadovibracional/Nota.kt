@@ -14,4 +14,13 @@ enum class Nota(val valor: Int, val descricao: String) {
     }
 }
 
-data class Registro(val id: Long, val quando: LocalDateTime, val nota: Nota)
+/** [extras] guarda as células das colunas que o usuário criou na planilha. */
+data class Registro(
+    val id: Long,
+    val quando: LocalDateTime,
+    val nota: Nota,
+    val extras: List<Celula> = emptyList(),
+    val comentario: String = "",
+)
+
+data class Celula(val valor: String, val numero: Boolean)

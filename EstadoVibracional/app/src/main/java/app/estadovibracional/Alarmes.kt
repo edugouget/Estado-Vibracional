@@ -20,8 +20,13 @@ import java.time.ZoneId
 object Alarmes {
     const val ACAO_TOCAR = "app.estadovibracional.TOCAR"
     const val EXTRA_NUMERO = "numero"
-    private const val CANAL = "alarme_ev"
+    const val CANAL = "alarme_ev"
+    private const val CANAL_CONTINUO = "alarme_continuo"
     private const val ID_NOTIFICACAO = 1
+    const val ID_CONTINUO = 2
+    private const val ACAO_DESLIGAR = "app.estadovibracional.DESLIGAR"
+    /** Abre o app para registrar e desliga o alarme. */
+    const val ACAO_REGISTRAR = "app.estadovibracional.REGISTRAR"
 
     fun reagendar(context: Context) {
         val gerente = context.getSystemService(AlarmManager::class.java)
@@ -54,7 +59,14 @@ object Alarmes {
             enableVibration(true)
             vibrationPattern = longArrayOf(0, 400, 200, 400, 200, 400)
         }
-        context.getSystemService(NotificationManager::class.java).createNotificationChannel(canal)
+        // No alarme contínuo, quem toca e vibra é o AlarmeService.
+        val continuo = NotificationChannel(CANAL_CONTINUO, "Alarme contínuo do EV", NotificationManager.IMPORTANCE_HIGH).apply {
+            description = "Toca até você desligar"
+            setSound(null, null)
+            enableVibration(false)
+        }
+        context.getSystemService(NotificationManager::class.java)
+            .createNotificationChannels(listOf(canal, continuo))
     }
 
     fun podeNotificar(context: Context): Boolean =
@@ -62,22 +74,76 @@ object Alarmes {
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) &&
             context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
 
-    fun notificar(context: Context, numero: Int) {
+    /** Avisa a hora do EV no modo escolhido pelo usuário. */
+    fun avisar(context: Context, numero: Int) {
         criarCanal(context)
+        if (Ajustes(context).modo == Modo.NOTIFICACAO) return notificar(context, numero)
+        // Sem notificações, não haveria como desligar o alarme; a aba Alarmes avisa do bloqueio.
+        if (!podeNotificar(context)) return
+        try {
+            context.startForegroundService(
+                Intent(context, AlarmeService::class.java).putExtra(EXTRA_NUMERO, numero)
+            )
+        } catch (_: IllegalStateException) {
+            // Só ocorre no Android 12 sem alarmes exatos: a própria notificação repete o som.
+            notificar(context, numero, repetir = true)
+        }
+    }
+
+    /** Silencia o alarme e retira a notificação. */
+    fun desligar(context: Context) {
+        context.stopService(Intent(context, AlarmeService::class.java))
+        context.getSystemService(NotificationManager::class.java).cancel(ID_NOTIFICACAO)
+    }
+
+    fun titulo(context: Context, numero: Int) =
+        if (numero == 0) "Teste do alarme" else "Hora do EV ($numero de ${Ajustes(context).plano.total})"
+
+    fun notificacaoContinua(context: Context, numero: Int): Notification {
+        val desligar = PendingIntent.getBroadcast(
+            context, 1,
+            Intent(context, AlarmeReceiver::class.java).setAction(ACAO_DESLIGAR),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val telaCheia = PendingIntent.getActivity(
+            context, 1,
+            Intent(context, AlarmeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return Notification.Builder(context, CANAL_CONTINUO)
+            .setSmallIcon(R.drawable.ic_notificacao)
+            .setContentTitle(titulo(context, numero))
+            .setContentText("Toque aqui para desligar e registrar a nota.")
+            .setCategory(Notification.CATEGORY_ALARM)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setContentIntent(abrirApp(context))
+            .setFullScreenIntent(telaCheia, true)
+            .setDeleteIntent(desligar) // No Android 14, dá para arrastar a notificação para fora.
+            .addAction(Notification.Action.Builder(null, "Desligar", desligar).build())
+            .build()
+    }
+
+    /** O receptor trata como "desligar" a ação do botão da notificação. */
+    fun pediuDesligar(intent: Intent) = intent.action == ACAO_DESLIGAR
+
+    fun intentRegistrar(context: Context): Intent =
+        Intent(context, MainActivity::class.java).setAction(ACAO_REGISTRAR)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+
+    private fun notificar(context: Context, numero: Int, repetir: Boolean = false) {
         val notificacao = Notification.Builder(context, CANAL)
             .setSmallIcon(R.drawable.ic_notificacao)
-            .setContentTitle("Hora do EV ($numero de ${Plano.TOTAL})")
+            .setContentTitle(titulo(context, numero))
             .setContentText("Faça o estado vibracional e toque aqui para registrar a nota.")
             .setCategory(Notification.CATEGORY_ALARM)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setContentIntent(abrirApp(context))
             .setAutoCancel(true)
             .build()
+        if (repetir) notificacao.flags = notificacao.flags or Notification.FLAG_INSISTENT
         context.getSystemService(NotificationManager::class.java).notify(ID_NOTIFICACAO, notificacao)
     }
-
-    fun limparNotificacao(context: Context) =
-        context.getSystemService(NotificationManager::class.java).cancel(ID_NOTIFICACAO)
 
     private fun intentAlarme(context: Context, numero: Int) = PendingIntent.getBroadcast(
         context, 0,
@@ -87,7 +153,7 @@ object Alarmes {
 
     private fun abrirApp(context: Context) = PendingIntent.getActivity(
         context, 0,
-        Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        intentRegistrar(context),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 }
@@ -95,8 +161,9 @@ object Alarmes {
 /** Recebe o alarme e também os avisos de reinício, atualização e mudança de hora ou fuso. */
 class AlarmeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (Alarmes.pediuDesligar(intent)) return Alarmes.desligar(context)
         if (intent.action == Alarmes.ACAO_TOCAR && Ajustes(context).alarmesLigados) {
-            Alarmes.notificar(context, intent.getIntExtra(Alarmes.EXTRA_NUMERO, 1))
+            Alarmes.avisar(context, intent.getIntExtra(Alarmes.EXTRA_NUMERO, 1))
         }
         Alarmes.reagendar(context)
     }

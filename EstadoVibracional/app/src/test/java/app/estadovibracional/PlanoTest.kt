@@ -33,6 +33,19 @@ class PlanoTest {
         assertEquals(Ocorrencia(1, em("2027-01-02T20:00")), p.proximo(em("2027-01-02T02:00")))
     }
 
+    @Test fun quantidadeEscolhidaPeloUsuario() {
+        val p = plano("08:00", "22:00")
+        assertEquals(listOf("08:00", "15:00", "22:00"), p.copy(total = 3).horarios.map { it.toString() })
+        assertEquals(100, p.copy(total = 100).horarios.distinct().size)
+        assertFalse(p.copy(total = 0).valido)
+        assertFalse(plano("08:00", "08:30").copy(total = 32).valido)
+
+        val um = p.copy(total = 1)
+        assertEquals(listOf(LocalTime.of(8, 0)), um.horarios)
+        assertEquals(Ocorrencia(1, em("2027-01-02T08:00")), um.proximo(em("2027-01-01T08:00")))
+        assertTrue(plano("08:00", "08:00").copy(total = 1).valido)
+    }
+
     @Test fun periodoCurtoDemais() {
         assertFalse(plano("08:00", "08:00").valido)
         assertFalse(plano("08:00", "08:18").valido)
