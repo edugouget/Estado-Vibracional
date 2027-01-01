@@ -10,31 +10,25 @@ val arquivoVersao = rootProject.file("versao.properties")
 val versao = Properties().apply { arquivoVersao.inputStream().use(::load) }
 fun parte(nome: String) = versao.getProperty(nome).trim().toInt()
 
-val commits = providers.exec {
-    commandLine("git", "rev-list", "--count", "HEAD")
-    workingDir = rootDir
-    isIgnoreExitValue = true
-}.standardOutput.asText.get().trim().toIntOrNull()
-
 val a = parte("principal")
-// Sem o histórico do Git (um .zip do GitHub, por exemplo), vale o último valor anotado.
-val b = commits?.let { it - 1 } ?: parte("ajusteDoCommit")
-val c = if (parte("ajusteDoCommit") == b) parte("ajuste") else 0
+val b = parte("commit")
+val c = parte("ajuste")
 
-tasks.register("novoAjuste") {
-    description = "Soma 1 ao C da versão A.B.C."
+fun tarefaDeVersao(nome: String, descricao: String, novoB: Int, novoC: Int) = tasks.register(nome) {
+    description = descricao
     val arquivo = arquivoVersao
-    val (novoB, novoC) = b to c + 1
     val nova = "$a.$novoB.$novoC"
     doLast {
         arquivo.writeText(
             arquivo.readText()
+                .replace(Regex("(?m)^commit=.*$"), "commit=$novoB")
                 .replace(Regex("(?m)^ajuste=.*$"), "ajuste=$novoC")
-                .replace(Regex("(?m)^ajusteDoCommit=.*$"), "ajusteDoCommit=$novoB")
         )
         println("Versão $nova")
     }
 }
+tarefaDeVersao("novoAjuste", "Soma 1 ao C da versão A.B.C.", b, c + 1)
+tarefaDeVersao("novoCommit", "Soma 1 ao B da versão A.B.C e zera o C.", b + 1, 0)
 
 android {
     namespace = "app.estadovibracional"
